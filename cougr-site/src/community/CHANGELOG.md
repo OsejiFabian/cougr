@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`cougr_core::SimpleWorld::spawn_entity`** now stops at `MAX_ENTITY_ID` so the upper half of the `u32` id space can hold deferred `CommandQueue` handles. This only affects worlds that assign more than 2.1 billion entity ids.
 - Upgrade the workspace and path-dependent examples to Soroban SDK 29.0.1 and Rust 1.91.0.
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
@@ -11,6 +12,7 @@
 
 ### Added
 
+- **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
 - **cougr_core::standards::StandardsError::ScheduleOverflow** - new error variant (code 80) returned by DelayedExecutionPolicy when timestamp arithmetic or operation id counters overflow
 - **`cougr_core::accounts::AccountError::DuplicateDeviceKey`** - new error variant (code 45) returned when attempting to register a device key that is already active, distinguishing "device already registered" from "device limit reached"
 - **`cougr_core::accounts::AccountError::SessionKeyIdCollision`** - new error variant (code 46) returned when attempting to create a session key whose derived identifier matches an existing session
