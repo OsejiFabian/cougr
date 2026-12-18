@@ -7,7 +7,7 @@ use crate::hooks::{HookRegistry, OnAddHook, OnRemoveHook};
 use crate::resource::{Resource, ResourceTrait};
 use crate::scheduler::{ScheduleError, ScheduleStage, SimpleScheduler, SystemConfig, SystemGroup};
 use crate::simple_world::SimpleWorld;
-use crate::system::{AppSystem, SystemContext};
+use crate::system::{AppSystem, FallibleSystem, SystemContext, SystemError};
 use alloc::vec::Vec;
 use soroban_sdk::{Env, Symbol};
 
@@ -239,6 +239,68 @@ impl GameApp {
     {
         self.scheduler
             .add_simple_system_in_stage(stage, name, system);
+        self
+    }
+
+    /// Add a fallible system to the default `Update` stage.
+    ///
+    /// If it returns an error, its queued commands are discarded,
+    /// later systems in the stage do not run, and `run` returns
+    /// `ScheduleError::SystemFailed` with the system's code and name.
+    pub fn add_fallible_system<S>(&mut self, name: &'static str, system: S) -> &mut Self
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.scheduler.add_fallible_system(name, system);
+        self
+    }
+
+    /// Add a fallible system with explicit scheduling rules.
+    pub fn add_fallible_system_with_config<S>(
+        &mut self,
+        name: &'static str,
+        system: S,
+        config: SystemConfig,
+    ) -> &mut Self
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.scheduler
+            .add_fallible_system_with_config(name, system, config);
+        self
+    }
+
+    /// Add a fallible system directly to a specific stage.
+    pub fn add_fallible_system_in_stage<S>(
+        &mut self,
+        stage: ScheduleStage,
+        name: &'static str,
+        system: S,
+    ) -> &mut Self
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.scheduler
+            .add_fallible_system_in_stage(stage, name, system);
+        self
+    }
+
+    /// Add a fallible context-aware closure to the default `Update` stage.
+    pub fn add_fallible_context_system<F>(&mut self, name: &'static str, system: F) -> &mut Self
+    where
+        F: for<'w, 'e, 'c> FnMut(&mut SystemContext<'w, 'e, 'c>) -> Result<(), SystemError>
+            + 'static,
+    {
+        self.scheduler.add_fallible_context_system(name, system);
+        self
+    }
+
+    /// Add a fallible world/env closure to the default `Update` stage.
+    pub fn add_fallible_world_system<F>(&mut self, name: &'static str, system: F) -> &mut Self
+    where
+        F: FnMut(&mut SimpleWorld, &Env) -> Result<(), SystemError> + 'static,
+    {
+        self.scheduler.add_fallible_world_system(name, system);
         self
     }
 

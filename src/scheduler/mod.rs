@@ -3,16 +3,24 @@ mod types;
 pub use types::{ScheduleError, ScheduleStage, SystemConfig};
 
 use crate::simple_world::SimpleWorld;
-use crate::system::{AppSystem, SimpleSystem, SystemContext, SystemSpec, WorldSystem};
+use crate::system::{
+    AppSystem, FallibleContextSystem, FallibleSystem, FallibleWorldSystem, SimpleSystem,
+    SystemContext, SystemSpec, WorldSystem,
+};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use soroban_sdk::Env;
 
+enum SystemKind {
+    Infallible(Box<dyn SimpleSystem>),
+    Fallible(Box<dyn FallibleSystem>),
+}
+
 struct SimpleSystemEntry {
     name: String,
     config: SystemConfig,
-    system: Box<dyn SimpleSystem>,
+    system: SystemKind,
 }
 
 /// Scheduler for the Soroban-first `SimpleWorld` runtime.
@@ -252,8 +260,95 @@ impl SimpleScheduler {
         self.systems.push(SimpleSystemEntry {
             name: name.to_string(),
             config,
-            system,
+            system: SystemKind::Infallible(system),
         });
+    }
+
+    fn push_fallible_entry(
+        &mut self,
+        name: &'static str,
+        config: SystemConfig,
+        system: Box<dyn FallibleSystem>,
+    ) {
+        self.systems.push(SimpleSystemEntry {
+            name: name.to_string(),
+            config,
+            system: SystemKind::Fallible(system),
+        });
+    }
+
+    /// Add a fallible system to the default `Update` stage.
+    ///
+    /// If the system returns an error, its queued commands are
+    /// discarded, later systems in the stage do not run, and the
+    /// caller gets `ScheduleError::SystemFailed`.
+    pub fn add_fallible_system<S>(&mut self, name: &'static str, system: S)
+    where
+        S: FallibleSystem + 'static,
+    {
+        self.add_fallible_system_with_config(name, system, SystemConfig::default());
+    }
+
+    /// Add a fallible system with explicit scheduling rules.
+    pub fn add_fallible_system_with_config<S>(
+        &mut self,
+        name: &'static str,
+        system: S,
+        config: SystemConfig,
+    ) where
+        S: FallibleSystem + 'static,
+    {
+        self.push_fallible_entry(name, config, Box::new(system));
+    }
+
+    /// Add a fallible system directly to a specific stage.
+    pub fn add_fallible_system_in_stage<S>(
+        &mut self,
+        stage: ScheduleStage,
+        name: &'static str,
+        system: S,
+    ) where
+        S: FallibleSystem + 'static,
+    {
+        self.add_fallible_system_with_config(name, system, SystemConfig::new().in_stage(stage));
+    }
+
+    /// Add a fallible context-aware closure to the default `Update` stage.
+    pub fn add_fallible_context_system<F>(&mut self, name: &'static str, system: F)
+    where
+        F: for<'w, 'e, 'c> FnMut(
+                &mut SystemContext<'w, 'e, 'c>,
+            ) -> Result<(), crate::system::SystemError>
+            + 'static,
+    {
+        self.add_fallible_context_system_with_config(name, system, SystemConfig::default());
+    }
+
+    /// Add a fallible context-aware closure with explicit scheduling rules.
+    pub fn add_fallible_context_system_with_config<F>(
+        &mut self,
+        name: &'static str,
+        system: F,
+        config: SystemConfig,
+    ) where
+        F: for<'w, 'e, 'c> FnMut(
+                &mut SystemContext<'w, 'e, 'c>,
+            ) -> Result<(), crate::system::SystemError>
+            + 'static,
+    {
+        self.push_fallible_entry(name, config, Box::new(FallibleContextSystem::new(system)));
+    }
+
+    /// Add a fallible world/env closure to the default `Update` stage.
+    pub fn add_fallible_world_system<F>(&mut self, name: &'static str, system: F)
+    where
+        F: FnMut(&mut SimpleWorld, &Env) -> Result<(), crate::system::SystemError> + 'static,
+    {
+        self.push_fallible_entry(
+            name,
+            SystemConfig::default(),
+            Box::new(FallibleWorldSystem::new(system)),
+        );
     }
 
     /// Validate and execute the full schedule.
@@ -276,7 +371,22 @@ impl SimpleScheduler {
             let mut commands = crate::commands::CommandQueue::new();
             let entry = &mut self.systems[index];
             let mut context = SystemContext::new(world, env, &mut commands);
-            entry.system.run(&mut context);
+            match &mut entry.system {
+                SystemKind::Infallible(system) => {
+                    system.run(&mut context);
+                }
+                SystemKind::Fallible(system) => {
+                    if let Err(error) = system.run(&mut context) {
+                        // Drop the queue unapplied: the failing system's
+                        // commands are discarded and the stage stops here.
+                        let error = error.named(&entry.name);
+                        return Err(ScheduleError::SystemFailed {
+                            system: error.system().to_string(),
+                            code: error.code(),
+                        });
+                    }
+                }
+            }
             commands.apply(world);
         }
         Ok(())
@@ -745,5 +855,57 @@ mod tests {
 
         scheduler.run_all(&mut world, &env).unwrap();
         assert!(world.has_component(1, &symbol_short!("grown")));
+    }
+
+    #[test]
+    fn test_fallible_system_failure_discards_its_commands_and_stops_stage() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let mut scheduler = SimpleScheduler::new();
+        // Earlier system: its applied commands must remain.
+        scheduler.add_context_system("early", |context| {
+            context.commands().spawn();
+        });
+        // Failing system queues a spawn, then errors: queue discarded.
+        scheduler.add_fallible_context_system("validate_move", |context| {
+            context.commands().spawn();
+            Err(crate::system::SystemError::new(7))
+        });
+        // Later system must not run at all.
+        scheduler.add_context_system("late", |context| {
+            context.commands().spawn();
+        });
+
+        let err = scheduler
+            .run_stage(ScheduleStage::Update, &mut world, &env)
+            .unwrap_err();
+
+        assert_eq!(
+            err,
+            ScheduleError::SystemFailed {
+                system: "validate_move".to_string(),
+                code: 7,
+            }
+        );
+        // Only the early system's spawn was applied: ids start at 1,
+        // so one applied spawn leaves the next id at 2. The failing
+        // system's queued spawn and the late system never landed.
+        assert_eq!(world.next_entity_id(), 2);
+    }
+
+    #[test]
+    fn test_fallible_system_success_applies_commands() {
+        let env = Env::default();
+        let mut world = SimpleWorld::new(&env);
+        let mut scheduler = SimpleScheduler::new();
+        scheduler.add_fallible_context_system("ok_system", |context| {
+            context.commands().spawn();
+            Ok(())
+        });
+
+        scheduler
+            .run_stage(ScheduleStage::Update, &mut world, &env)
+            .unwrap();
+        assert_eq!(world.next_entity_id(), 2);
     }
 }

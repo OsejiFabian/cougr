@@ -33,13 +33,26 @@ The account subsystem is now organized around:
 - deterministic `action_hash`
 - proof material
 
-The deterministic hash is derived from:
+`action_hash` is SHA-256 over the following byte sequences concatenated in order.
 
-- nonce
-- expiry
-- signer identity fields
-- action system name
-- action bytes
+| Field | Encoding |
+| --- | --- |
+| Domain tag | The 15 ASCII bytes `cougr.intent.v1`, with no terminator. |
+| Account | `SignedIntent.account` as `SCVal` XDR (`SCV_ADDRESS`). |
+| Contract | `env.current_contract_address()` as `SCVal` XDR (`SCV_ADDRESS`). |
+| `nonce` | 8-byte unsigned integer, big-endian. |
+| `expires_at` | 8-byte unsigned Unix timestamp in seconds, big-endian. |
+| `signer.kind` | 4-byte unsigned integer, big-endian (`0` direct, `1` session, `2` passkey). |
+| `signer.session_key_id` | 32 raw bytes. Direct and passkey constructors supply 32 zero bytes. |
+| `signer.label` | `SCVal` XDR (`SCV_SYMBOL`). Direct and session constructors supply the empty symbol. |
+| `action.system_name` | `SCVal` XDR (`SCV_SYMBOL`). |
+| `action.data` | Raw bytes through the end of the input, with no length prefix or padding. |
+
+Use binary XDR, including the `SCVal` discriminant for each address and symbol.
+Symbol XDR includes a 4-byte big-endian length, the symbol's ASCII bytes, and
+zero padding to a 4-byte boundary. The proof and network ID are outside the hash input.
+The Beta Rust `SignedIntent` constructors and `recompute_hash` use the active
+contract context to resolve the contract address.
 
 ## Replay Protection
 
@@ -96,6 +109,12 @@ Current base policies:
 - `GuardianPolicy`
 
 This is how device and recovery support now live under the same policy model instead of ad hoc checks.
+
+## Recovery Approvals
+
+A guardian's approval counts toward the recovery threshold only while that address is still a guardian. `RecoverableAccount::execute_recovery` checks every recorded approval against the guardian list at execution time, so removing a guardian during the timelock, for example a compromised one, also withdraws their approval.
+
+The approval itself stays on the `RecoveryRequest`. If the same address is added back as a guardian before execution, its earlier approval counts again.
 
 ## Auth Results
 

@@ -119,8 +119,9 @@ pub mod app {
     pub use crate::ecs_events::ObservableComponentTrait;
     pub use crate::rich_component::RichComponentTrait;
     pub use crate::system::{
-        context_system, named_app_system, named_context_system, named_system, world_system,
-        AppSystem, SimpleSystem, SystemContext, SystemSpec,
+        context_system, fallible_context_system, fallible_world_system, named_app_system,
+        named_context_system, named_system, world_system, AppSystem, FallibleContextSystem,
+        FallibleSystem, FallibleWorldSystem, SimpleSystem, SystemContext, SystemError, SystemSpec,
     };
 }
 
@@ -178,8 +179,10 @@ pub mod runtime {
         query::{SimpleQueryCache, SimpleQueryState},
         resource::Resource,
         system::{
-            context_system, named_app_system, named_context_system, named_system, world_system,
-            AppSystem, SimpleSystem, SystemContext, SystemSpec,
+            context_system, fallible_context_system, fallible_world_system, named_app_system,
+            named_context_system, named_system, world_system, AppSystem, FallibleContextSystem,
+            FallibleSystem, FallibleWorldSystem, SimpleSystem, SystemContext, SystemError,
+            SystemSpec,
         },
         Event, EventReader, EventWriter, Plugin, PluginGroup, QueryStorage, RuntimeWorld,
         RuntimeWorldMut, ScheduleError, ScheduleStage, SimpleQuery, SimpleQueryBuilder,

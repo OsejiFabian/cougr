@@ -5,6 +5,9 @@
 ### Changed
 
 - **`cougr_core::SimpleWorld::spawn_entity`** now stops at `MAX_ENTITY_ID` so the upper half of the `u32` id space can hold deferred `CommandQueue` handles. This only affects worlds that assign more than 2.1 billion entity ids.
+- **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
+  the account and target contract and encodes symbols by content. Recompute and
+  re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
 - Upgrade the workspace and path-dependent examples to Soroban SDK 29.0.1 and Rust 1.91.0.
 - **`cougr_core::accounts::RecoverableAccount::new`** now returns
   `Result<Self, AccountError>` and rejects recovery thresholds outside
@@ -13,6 +16,19 @@
 ### Added
 
 - **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
+- **Fallible systems in `cougr_core`** - new public API so a system can
+  return a typed error instead of panicking: `SystemError`,
+  `FallibleSystem`, `FallibleContextSystem`, `FallibleWorldSystem`,
+  `fallible_context_system`, and `fallible_world_system`, plus
+  `add_fallible_system`, `add_fallible_system_with_config`,
+  `add_fallible_system_in_stage`, `add_fallible_context_system`, and
+  `add_fallible_world_system` on both `SimpleScheduler` and `GameApp`.
+  When a fallible system fails, its queued commands are discarded, later
+  systems in the stage do not run, and the caller gets the new
+  `ScheduleError::SystemFailed { system, code }` variant. Note that
+  `ScheduleError` gaining a variant breaks exhaustive `match` statements
+  downstream; add a `SystemFailed` arm (or a wildcard) when upgrading.
+
 - **cougr_core::standards::StandardsError::ScheduleOverflow** - new error variant (code 80) returned by DelayedExecutionPolicy when timestamp arithmetic or operation id counters overflow
 - **`cougr_core::accounts::AccountError::DuplicateDeviceKey`** - new error variant (code 45) returned when attempting to register a device key that is already active, distinguishing "device already registered" from "device limit reached"
 - **`cougr_core::accounts::AccountError::SessionKeyIdCollision`** - new error variant (code 46) returned when attempting to create a session key whose derived identifier matches an existing session
@@ -37,12 +53,20 @@
 
 ### Fixed
 
+- **Hidden-info CLI template** - authenticate the dealer and player, freeze the
+  deck root at initialization, and accept only one verified deal per seat.
+  `init_table` now takes the dealer and root and returns `Result<TableConfig, TableError>`;
+  `verify_deal` uses the stored root instead of taking one from the caller.
+
 - **DelayedExecutionPolicy::cancel** - refuses to cancel executed operations, returning StandardsError::OperationAlreadyExecuted (code 78) without modifying storage or emitting cancellation events
 - **`cougr_core::accounts::AccountKernel::authorize_session`** - evaluate `IntentExpiryPolicy` on session authorizations so expired session intents are rejected with `AccountError::IntentExpired` before session budget is consumed
 - **`cougr_core::accounts::ContractAccount::create_session`** - reject session key id collisions with `AccountError::SessionKeyIdCollision` to prevent replacing existing sessions and resetting operation counts
 - **`cougr_core::accounts::RecoverableAccount`** - remove completed requests under
   the original account address and prevent guardian removal from reducing the
   guardian count below the configured recovery threshold
+- **`cougr_core::accounts::RecoverableAccount::execute_recovery`** - count only
+  approvals from addresses that are still guardians, so an approval from a guardian
+  removed after approving no longer satisfies the recovery threshold
 - **`zk::merkle::proof::verify_inclusion`** - a proof's `leaf_index` was never checked
   against the position its `path_bits` actually walk, so a proof for one leaf could be
   relabelled to claim another leaf's position and still verify. `verify_inclusion` now

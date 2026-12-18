@@ -1,6 +1,7 @@
 use crate::commands::CommandQueue;
 use crate::scheduler::{ScheduleStage, SystemConfig};
 use crate::simple_world::SimpleWorld;
+use alloc::string::{String, ToString};
 
 /// Execution context for the Soroban-first `SimpleWorld` system API.
 pub struct SystemContext<'w, 'e, 'c> {
@@ -42,6 +43,121 @@ impl<'w, 'e, 'c> SystemContext<'w, 'e, 'c> {
 /// System trait for the `SimpleWorld`/Soroban runtime.
 pub trait SimpleSystem {
     fn run(&mut self, context: &mut SystemContext<'_, '_, '_>);
+}
+
+/// Typed error a fallible system returns to stop its stage.
+///
+/// `code` is the contract-facing error code the caller maps onto its
+/// own `#[contracterror]` type. `system` names the failing system; the
+/// scheduler fills it in from the registered name when the system
+/// leaves it empty, so most systems only set the code:
+///
+/// ```ignore
+/// return Err(SystemError::new(7));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemError {
+    code: u32,
+    system: String,
+}
+
+impl SystemError {
+    pub fn new(code: u32) -> Self {
+        Self {
+            code,
+            system: String::new(),
+        }
+    }
+
+    pub fn with_system(code: u32, system: impl Into<String>) -> Self {
+        Self {
+            code,
+            system: system.into(),
+        }
+    }
+
+    pub fn code(&self) -> u32 {
+        self.code
+    }
+
+    pub fn system(&self) -> &str {
+        &self.system
+    }
+
+    pub(crate) fn named(mut self, registered_name: &str) -> Self {
+        if self.system.is_empty() {
+            self.system = registered_name.to_string();
+        }
+        self
+    }
+}
+
+/// A system that can fail with a typed [`SystemError`].
+///
+/// When `run` returns `Err`, the scheduler discards this system's
+/// queued commands, skips the remaining systems in the stage, and
+/// returns `ScheduleError::SystemFailed` to the caller. Direct world
+/// writes made before the error are not undone; only the deferred
+/// command queue is discarded.
+pub trait FallibleSystem {
+    fn run(&mut self, context: &mut SystemContext<'_, '_, '_>) -> Result<(), SystemError>;
+}
+
+/// Adapter for fallible context-aware closures.
+pub struct FallibleContextSystem<F> {
+    function: F,
+}
+
+impl<F> FallibleContextSystem<F> {
+    pub fn new(function: F) -> Self {
+        Self { function }
+    }
+}
+
+impl<F> FallibleSystem for FallibleContextSystem<F>
+where
+    F: for<'w, 'e, 'c> FnMut(&mut SystemContext<'w, 'e, 'c>) -> Result<(), SystemError>,
+{
+    fn run(&mut self, context: &mut SystemContext<'_, '_, '_>) -> Result<(), SystemError> {
+        (self.function)(context)
+    }
+}
+
+/// Adapter for fallible world/env closures.
+pub struct FallibleWorldSystem<F> {
+    function: F,
+}
+
+impl<F> FallibleWorldSystem<F> {
+    pub fn new(function: F) -> Self {
+        Self { function }
+    }
+}
+
+impl<F> FallibleSystem for FallibleWorldSystem<F>
+where
+    F: FnMut(&mut SimpleWorld, &soroban_sdk::Env) -> Result<(), SystemError>,
+{
+    fn run(&mut self, context: &mut SystemContext<'_, '_, '_>) -> Result<(), SystemError> {
+        let env = context.env().clone();
+        (self.function)(context.world_mut(), &env)
+    }
+}
+
+/// Wrap a fallible `FnMut(&mut SystemContext)` closure as a system.
+pub fn fallible_context_system<F>(function: F) -> FallibleContextSystem<F>
+where
+    F: for<'w, 'e, 'c> FnMut(&mut SystemContext<'w, 'e, 'c>) -> Result<(), SystemError>,
+{
+    FallibleContextSystem::new(function)
+}
+
+/// Wrap a fallible `FnMut(&mut SimpleWorld, &Env)` closure as a system.
+pub fn fallible_world_system<F>(function: F) -> FallibleWorldSystem<F>
+where
+    F: FnMut(&mut SimpleWorld, &soroban_sdk::Env) -> Result<(), SystemError>,
+{
+    FallibleWorldSystem::new(function)
 }
 
 /// Marker trait for systems that participate in the Soroban-first app runtime.
