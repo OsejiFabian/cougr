@@ -5,6 +5,13 @@
 ### Changed
 
 - **`cougr_core::SimpleWorld::spawn_entity`** now stops at `MAX_ENTITY_ID` so the upper half of the `u32` id space can hold deferred `CommandQueue` handles. This only affects worlds that assign more than 2.1 billion entity ids.
+- **Breaking for `zk::experimental` BLS12-381 users.**
+  `bls12_381_verify_aggregated_same_msg` now takes `&[PopVerifiedKey]` instead
+  of raw G2 public keys, so same-message aggregation can no longer be forged
+  with a rogue key through the default API. Verify each signer's proof of
+  possession with `PopVerifiedKey::verify`. The previous behaviour is kept as
+  `bls12_381_verify_aggregated_same_msg_unchecked`, for keys whose proofs were
+  already checked.
 - **Breaking for Beta accounts users.** The `SignedIntent` action hash now binds
   the account and target contract and encodes symbols by content. Recompute and
   re-sign outstanding intents using the new [byte layout](../reference/ACCOUNT_KERNEL.md#signed-intent-schema).
@@ -16,6 +23,11 @@
 ### Added
 
 - **`cougr_core::CommandQueue::spawn`** now returns a queue-local reserved id. Later commands in the same queue can use that handle to spawn and populate one entity in a single deferred batch. `apply` resolves handles to real entity ids and still returns them in spawn order.
+- **BLS12-381 proof of possession in `cougr_core::zk::experimental`** -
+  `bls12_381_verify_pop`, the `PopVerifiedKey` newtype (built only by
+  verifying a proof), `bls12_381_hash_message`, and the distinct
+  `BLS12_381_SIG_DST` and `BLS12_381_POP_DST` domain separation tags.
+
 - **Fallible systems in `cougr_core`** - new public API so a system can
   return a typed error instead of panicking: `SystemError`,
   `FallibleSystem`, `FallibleContextSystem`, `FallibleWorldSystem`,
